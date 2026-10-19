@@ -48,22 +48,17 @@ model = BedrockModel(
 )
 
 
-# A2A identifies each conversation by a context_id (roughly: one client
-# session). agent_factory is called once per NEW context_id and the
-# returned Agent is then reused for later requests in that same context -
-# this is what gives two different callers separate conversation histories
-# instead of bleeding into each other. This is the recommended mode over
-# passing a single shared `agent=` (deprecated).
-def create_agent(context_id: str) -> Agent:
-    # ADDED: model=model (docs example omits it, same reason as above).
-    return Agent(
-        model=model,
-        name="Calculator Agent",
-        description="A calculator agent that can perform basic arithmetic operations.",
-        tools=[calculator],
-        callback_handler=None,
-    )
-
+# Build the agent that this server will expose. A2AServer wraps ONE
+# already-constructed Agent and serves it - you create the Agent first,
+# then hand it to the server.
+# ADDED: model=model (docs example omits it, same reason as above).
+calculator_agent = Agent(
+    model=model,
+    name="Calculator Agent",
+    description="A calculator agent that can perform basic arithmetic operations.",
+    tools=[calculator],
+    callback_handler=None,
+)
 
 # Everything the "Remote Agent" box in the diagram represents - the agent
 # itself, the A2A server wrapping it, and the agent card - comes from this
@@ -74,7 +69,21 @@ def create_agent(context_id: str) -> Agent:
 #   - handles A2A JSON-RPC requests at the root path
 #   - listens on 127.0.0.1:9000 (host/port are configurable, shown below)
 #   - supports streaming responses by default
-a2a_server = A2AServer(agent_factory=create_agent, host="127.0.0.1", port=9000)
+#
+# CHANGED FROM DOCS: A2AServer takes a single already-built agent via
+# `agent=`. An earlier version of this file used `agent_factory=` (a
+# callback returning a fresh Agent per conversation), but that argument
+# does not exist in the pinned strands-agents (1.32.0) - it raises
+# TypeError: unexpected keyword argument 'agent_factory'. Verify the
+# accepted arguments for your installed version with:
+#   uv run python -c "import inspect; from strands.multiagent.a2a import A2AServer; print(inspect.signature(A2AServer.__init__))"
+#
+# Tradeoff of the single-agent form: all callers share this one Agent
+# instance and therefore its conversation history, so separate clients can
+# see each other's turns. Fine for this demo; for isolated per-client
+# sessions you'd run a server that builds an agent per request (check your
+# SDK version's docs for the current pattern).
+a2a_server = A2AServer(agent=calculator_agent, host="127.0.0.1", port=9000)
 
 if __name__ == "__main__":
     # ADDED: this print + the __main__ guard. The docs snippet just calls
