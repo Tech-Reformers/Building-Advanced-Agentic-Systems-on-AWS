@@ -88,6 +88,7 @@ report_writer = Agent(
         "report in markdown that incorporates the analyst's insights and "
         "respects the fact checker's corrections - if the two disagree, "
         "defer to the fact checker and note the uncertainty."
+         "Keep report under 8000 tokens"
     ),
 )
 
