@@ -8,9 +8,13 @@ RUN:
     cd Projects/Building-Advanced-Agentic-Systems-on-AWS/Swarm
     uv run python swarm.py
 
-One process, one terminal. No fixed order - agents call the handoff_to_agent
-tool to pass control to whichever agent they think should go next. Watch
-the DEBUG log for "handing off from agent to agent" lines.
+One process, one terminal, one task. There is no fixed handoff order in
+the Python code or in the agent prompts: agents call handoff_to_agent when
+they decide another specialist is needed. Watch the DEBUG log for
+"handing off from agent to agent" lines.
+
+For a version with an interactive command-line chat and simulated incident
+tools, see incident_response.py in this folder.
 """
 
 import logging
@@ -36,38 +40,43 @@ model = BedrockModel(
     region_name="us-east-1",
 )
 
-# Create specialized agents
-# ADDED: model=model on each agent (starter code had no model, which caused
-# the legacy-model error).
+# Create specialized agents.
 #
-# ADDED: description=... on each agent. In a Swarm, agents don't have fixed
-# edges telling them who to call next - instead, Strands injects a list of
-# "Other agents available for collaboration" into every agent's prompt
-# before each turn, built from each agent's name + description. Without a
-# description, agents only see a bare name (e.g. "Agent name: coder.") and
-# have to guess what that agent does. Adding descriptions gives agents
-# real information to decide who to hand off to.
+# CHANGED: these prompts no longer encode a relay race such as
+# researcher -> architect -> coder -> reviewer. That made the Swarm look
+# autonomous at the SDK level while still prescribing the route in prose.
+# Now every agent gets the same collaboration rules, and each role prompt
+# describes only that agent's expertise. The team chooses who, if anyone,
+# should go next based on the work in front of it.
 #
-# CHANGED FROM DOCS: the docs show these system prompts truncated with an
-# ellipsis, e.g. system_prompt="You are a coding specialist...". That's the
-# DOCS abbreviating for readability, not shorthand the SDK expands - copied
-# literally (as this file originally did), each agent's entire instruction
-# set is those five words. Written out properly below.
-#
-# Note the division of labor: `description` tells OTHER agents when to hand
-# off to this one; `system_prompt` tells THIS agent how to do its job. Both
-# matter in a swarm, and they're saying different things to different
-# audiences.
+# `description` tells OTHER agents when this specialist is useful.
+# `system_prompt` tells THIS agent how to do its own job. Both matter in a
+# swarm, and they're saying different things to different audiences.
+TEAM_RULES = """
+You are one specialist on a self-organizing team. There is no required
+handoff order, and there is no expectation that every specialist participates.
+Work from the shared task and the contributions already made. Stay within your
+specialty instead of repeating another agent's work. Keep responses concise
+and scoped to the request: unless you are writing requested code, use at most
+250 words, and do not add optional production concerns unless the user asks.
+If another specialist is needed, hand off to the best-suited teammate with a
+specific request and the relevant context. You may choose any teammate,
+including one who has already contributed.
+If the task is complete, or you can answer the user directly, do not hand off;
+return the final response instead. Do not hand off merely to follow a sequence.
+""".strip()
+
 researcher = Agent(
     model=model,
     name="researcher",
-    description="Researches requirements, prior art, and best practices for a given task",
+    description="Researches requirements, prior art, constraints, and best practices",
     system_prompt=(
-        "You are a research specialist on a collaborating team. Establish "
-        "what the task actually requires: constraints, prior art, and "
-        "relevant best practices. Be concrete and hand off to the architect "
-        "once the requirements are clear enough to design against. Do not "
-        "add disclaimers about lacking live browsing access."
+        f"{TEAM_RULES}\n\n"
+        "Your specialty is research and requirements. Establish what the task "
+        "actually requires: constraints, prior art, relevant best practices, "
+        "and important unknowns. Be concrete and give the team findings it "
+        "can act on. Use your existing knowledge; do not add disclaimers "
+        "about lacking live browsing access."
     ),
 )
 coder = Agent(
@@ -75,35 +84,37 @@ coder = Agent(
     name="coder",
     description="Writes implementation code based on requirements and designs",
     system_prompt=(
-        "You are a coding specialist on a collaborating team. Implement the "
-        "design you are given as complete, working code - not pseudocode or "
-        "outlines. Include the imports and error handling a reader would "
-        "need to actually run it. Hand off to the reviewer when done."
+        f"{TEAM_RULES}\n\n"
+        "Your specialty is implementation. When code is requested, provide "
+        "complete, working code rather than pseudocode or an outline. Include "
+        "the imports and error handling a reader needs to run it. If the "
+        "requirements or design are insufficient, identify the gap instead "
+        "of silently guessing."
     ),
 )
 reviewer = Agent(
     model=model,
     name="reviewer",
-    description="Reviews code for bugs, style, and best practices",
+    description="Reviews designs and code for correctness, security, and clarity",
     system_prompt=(
-        "You are a code review specialist on a collaborating team. Review "
-        "the implementation for correctness bugs, security issues, and "
-        "clarity problems. Be specific: name the line or function and say "
-        "what to change. If it needs rework, hand back to the coder; if it "
-        "looks solid, say so plainly and stop rather than inventing "
-        "additional concerns."
+        f"{TEAM_RULES}\n\n"
+        "Your specialty is review. Check the work for correctness bugs, "
+        "security issues, and clarity problems. Be specific: name the line, "
+        "function, or design decision and say what should change. Do not "
+        "invent concerns just to have something to report."
     ),
 )
 architect = Agent(
     model=model,
     name="architect",
-    description="Designs system structure and API/data models before implementation",
+    description="Designs system structure, APIs, and data models",
     system_prompt=(
-        "You are a system architecture specialist on a collaborating team. "
-        "Turn requirements into a concrete design: the endpoints or "
-        "interfaces, the data model, and how the pieces fit together. "
-        "Decide the structure so the coder does not have to guess. Hand off "
-        "to the coder once the design is specific enough to implement."
+        f"{TEAM_RULES}\n\n"
+        "Your specialty is system architecture. Turn the available "
+        "requirements into concrete interfaces, data models, and component "
+        "boundaries. State important assumptions. If a requirements gap "
+        "blocks a sound design, identify it rather than designing around "
+        "an unstated guess."
     ),
 )
 
@@ -124,9 +135,28 @@ swarm = Swarm(
 # run. Guarding it means `import swarm` is now free, and
 # `uv run python swarm.py` behaves exactly as before. Same pattern as
 # every other demo in this repo.
+def extract_response_text(node_result) -> str:
+    """Pull the assistant's text out of a NodeResult for clean display."""
+    agent_result = getattr(node_result, "result", None)
+    message = getattr(agent_result, "message", None)
+    if isinstance(message, dict):
+        text_blocks = [
+            block.get("text", "")
+            for block in message.get("content", [])
+            if isinstance(block, dict) and block.get("text")
+        ]
+        if text_blocks:
+            return "\n".join(text_blocks).strip()
+    return str(node_result)
+
+
 if __name__ == "__main__":
     # Execute the swarm on a task
-    result = swarm("Design and implement a simple REST API for a todo app")
+    result = swarm(
+        "Design and implement a minimal in-memory todo REST API with only "
+        "create, list, and get endpoints. Keep the design brief and do not "
+        "add a database, authentication, or other production extras."
+    )
     # Or use invoke_async for async execution: result = await swarm.invoke_async(...)
 
     # Access the final result
@@ -139,15 +169,14 @@ if __name__ == "__main__":
     # implemented, which is the whole point of the task.
     #
     # result.results is a dict keyed by node_id (same shape as graph.py).
-    # node_history is ordered, so the last entry is whichever agent
-    # finished last - usually the reviewer, since the swarm tends to end
-    # on a review pass.
+    # node_history is ordered, so the last entry is whichever agent finished
+    # the run. There is deliberately no assumption that it was the reviewer.
     if result.node_history:
         last_node_id = result.node_history[-1].node_id
         print("\n" + "=" * 60)
         print(f"FINAL OUTPUT (from '{last_node_id}', the agent that finished last)")
         print("=" * 60)
-        print(f"\n{result.results[last_node_id]}")
+        print(f"\n{extract_response_text(result.results[last_node_id])}")
 
         # Each agent's individual contribution is available too. Uncomment
         # to show the class the full trail - useful for pointing out that a

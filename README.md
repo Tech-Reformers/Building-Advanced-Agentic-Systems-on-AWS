@@ -43,7 +43,8 @@ Each demo file's docstring has a `RUN:` block at the top with the exact commands
 |---|---|---|
 | [`Workflow/`](Workflow/workflow.py) | Sequential multi-agent pipelines — fixed order, each agent's output feeds the next | [Workflow](https://strandsagents.com/docs/user-guide/concepts/multi-agent/workflow/) |
 | [`Graph/`](Graph/graph.py) | Dependency-graph multi-agent orchestration — parallel branches, join points | [Graph](https://strandsagents.com/docs/user-guide/concepts/multi-agent/graph/) |
-| [`Swarm/`](Swarm/swarm.py) | Self-organizing multi-agent handoffs — agents decide who goes next | [Swarm](https://strandsagents.com/docs/user-guide/concepts/multi-agent/swarm/) |
+| [`Swarm/`](Swarm/swarm.py) | Self-organizing multi-agent handoffs — agents decide who goes next, with no handoff order prescribed by the prompts | [Swarm](https://strandsagents.com/docs/user-guide/concepts/multi-agent/swarm/) |
+| [`Swarm/incident_response.py`](Swarm/incident_response.py) | **Optional:** interactive incident-response chat — specialists dynamically consult each other using simulated read-only production tools | [Swarm](https://strandsagents.com/docs/user-guide/concepts/multi-agent/swarm/) |
 | [`AgentAsTools/`](AgentAsTools/tools.py) | Wrapping specialist agents as tools for an orchestrator agent | [Agents as Tools](https://strandsagents.com/docs/user-guide/concepts/multi-agent/agents-as-tools/) |
 | [`A2A/`](A2A/) | Agent-to-Agent protocol — a local agent talking to a remote agent over HTTP, plus a fun 3-agent number-guessing sample from Google's official A2A samples repo | [Agent-to-Agent (A2A) Protocol](https://strandsagents.com/docs/user-guide/concepts/multi-agent/agent-to-agent/) |
 | [`Memory/`](Memory/memory.py) | Long-term memory that persists across sessions (recall, injection, and agent-driven writes) | [Memory](https://strandsagents.com/docs/user-guide/concepts/memory/overview/) |
@@ -51,6 +52,31 @@ Each demo file's docstring has a `RUN:` block at the top with the exact commands
 | [`Cache/`](Cache/cache.py) | Bedrock prompt caching — system prompt, tool, and automatic multi-turn caching, with cache hit/miss token metrics | [Amazon Bedrock](https://strandsagents.com/docs/user-guide/concepts/model-providers/amazon-bedrock/) |
 | [`my_agent.py`](my_agent.py) | A minimal single-agent example with custom tools, for a first "hello world" run — interactive, asks until you type `quit`. Uses the shared repo-root `.venv` | [Quickstart](https://strandsagents.com/docs/user-guide/quickstart/overview/) |
 | [`my_strands_agent/my_agent.py`](my_strands_agent/my_agent.py) | The same single-agent idea, but as a **standalone `uv` project** with its own `pyproject.toml` and dependencies — run it with `uv run` and no venv activation. Asks one hardcoded question | [Python Quickstart](https://strandsagents.com/docs/user-guide/quickstart/python/) |
+
+### Optional: Interactive incident-response Swarm
+
+`Swarm/incident_response.py` combines the command-line chat pattern with a
+Swarm, but keeps it optional so the two ideas can also be taught separately.
+It uses a simulated production environment, so there are no logs to copy and
+no real infrastructure to configure.
+
+```bash
+cd Swarm
+uv run python incident_response.py
+```
+
+Press Enter to investigate the built-in checkout incident. The commander
+chooses specialists based on the evidence; the exact handoff path can vary
+between runs. Then ask short follow-ups such as:
+
+- `Could this be a network problem?`
+- `What evidence rules out database CPU saturation?`
+- `What is the safest next check?`
+
+The specialists' tools are local functions returning sample deployments,
+logs, metrics, database status, and network health. Only the Bedrock model
+calls use AWS. The final response writer is outside the Swarm: it formats
+the findings for the user, while the Swarm itself controls the investigation.
 
 ### A2A/number_guessing_game
 
