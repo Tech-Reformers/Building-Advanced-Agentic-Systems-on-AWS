@@ -70,19 +70,23 @@ calculator_agent = Agent(
 #   - listens on 127.0.0.1:9000 (host/port are configurable, shown below)
 #   - supports streaming responses by default
 #
-# CHANGED FROM DOCS: A2AServer takes a single already-built agent via
-# `agent=`. An earlier version of this file used `agent_factory=` (a
-# callback returning a fresh Agent per conversation), but that argument
-# does not exist in the pinned strands-agents (1.32.0) - it raises
-# TypeError: unexpected keyword argument 'agent_factory'. Verify the
-# accepted arguments for your installed version with:
+# A2AServer takes a single already-built agent via `agent=`. The A2A
+# integration is experimental and its arguments change between SDK
+# releases, so verify what your installed version accepts with:
 #   uv run python -c "import inspect; from strands.multiagent.a2a import A2AServer; print(inspect.signature(A2AServer.__init__))"
 #
 # Tradeoff of the single-agent form: all callers share this one Agent
 # instance and therefore its conversation history, so separate clients can
-# see each other's turns. Fine for this demo; for isolated per-client
-# sessions you'd run a server that builds an agent per request (check your
-# SDK version's docs for the current pattern).
+# see each other's turns. Fine for this demo. For isolated per-client
+# sessions, pass `agent_factory=` instead: a callback that builds a fresh
+# Agent per conversation.
+#
+# NOTE: on the first request the server logs a UserWarning suggesting
+# enable_a2a_compliant_streaming=True. It's safe to ignore for this demo.
+# Turning it on makes the reply arrive as several text blocks (one per
+# streamed chunk), so a2a_client.py's content[0]['text'] would print only
+# the first fragment, e.g. "Result: 10". The SDK says compliant streaming
+# becomes the default in its next major release.
 a2a_server = A2AServer(agent=calculator_agent, host="127.0.0.1", port=9000)
 
 if __name__ == "__main__":

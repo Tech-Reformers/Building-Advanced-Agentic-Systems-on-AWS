@@ -9,7 +9,8 @@ RUN:
     uv run python tools.py
 
 One process, one terminal. The orchestrator picks between three specialist
-tools based on the query - watch the DEBUG log for which tool(s) it calls.
+tools based on the query - watch for the "-> Orchestrator is calling tool"
+lines to see which tool(s) it chooses.
 
 Pattern: a "primary" orchestrator agent doesn't do specialized work itself.
 Instead, it has three specialized sub-agents wrapped as tools (research,
@@ -34,13 +35,29 @@ model = BedrockModel(
     region_name="us-east-1",
 )
 
-# Enable debug logs so students can see the orchestrator picking a tool,
-# same convention used in graph.py and swarm.py.
-logging.getLogger("strands").setLevel(logging.DEBUG)
+# Keep the console readable: only warnings and errors from the SDK. At
+# DEBUG level the SDK dumps the full model request (every message, tool
+# result, and tool schema) on each call, which buries the interesting part.
+# Instead, show_tool_calls() below prints one line per tool the
+# orchestrator picks. To see the raw SDK internals, change WARNING to DEBUG.
+logging.getLogger("strands").setLevel(logging.WARNING)
 logging.basicConfig(
     format="%(levelname)s | %(name)s | %(message)s",
     handlers=[logging.StreamHandler()]
 )
+
+# The orchestrator calls this for every streaming event. Events that
+# involve a tool call carry "current_tool_use", and the same tool call
+# shows up several times as its input streams in, so we remember each
+# toolUseId and print only the first time we see it.
+_announced_tool_calls = set()
+
+
+def show_tool_calls(**event):
+    tool_use = event.get("current_tool_use")
+    if tool_use and tool_use.get("name") and tool_use["toolUseId"] not in _announced_tool_calls:
+        _announced_tool_calls.add(tool_use["toolUseId"])
+        print(f"-> Orchestrator is calling tool: {tool_use['name']}")
 
 RESEARCH_ASSISTANT_PROMPT = """You are a specialized research assistant. Focus only on providing
 factual, well-sourced information in response to research questions.
@@ -55,15 +72,19 @@ Create detailed travel itineraries based on user preferences."""
 # Create specialized agents. Each is a normal Agent, no different from any
 # other agent in this project - "agents as tools" doesn't change how an
 # agent is built, only how it gets used afterward.
+# ADDED: callback_handler=None on each specialist. By default an Agent
+# streams its answer to the console as it writes it, so every specialist's
+# full reply would print here and then print again inside the orchestrator's
+# final answer. The orchestrator still receives each reply as the tool result.
 # REMOVED: the docs example includes tools=[retrieve, http_request] on each
 # specialist. Left out for this demo since retrieve needs a configured
 # Bedrock Knowledge Base ID and http_request needs outbound network access -
 # neither is required to demonstrate the agents-as-tools pattern itself.
 # Add them back (from strands_tools) if you want these assistants to
 # actually search the web or a knowledge base.
-research_agent = Agent(model=model, name="research_agent", system_prompt=RESEARCH_ASSISTANT_PROMPT)
-product_agent = Agent(model=model, name="product_agent", system_prompt=PRODUCT_ASSISTANT_PROMPT)
-travel_agent = Agent(model=model, name="travel_agent", system_prompt=TRAVEL_ASSISTANT_PROMPT)
+research_agent = Agent(model=model, name="research_agent", system_prompt=RESEARCH_ASSISTANT_PROMPT, callback_handler=None)
+product_agent = Agent(model=model, name="product_agent", system_prompt=PRODUCT_ASSISTANT_PROMPT, callback_handler=None)
+travel_agent = Agent(model=model, name="travel_agent", system_prompt=TRAVEL_ASSISTANT_PROMPT, callback_handler=None)
 
 # .as_tool() converts an Agent into something another agent's tools=[] list
 # can use. It automatically builds a tool that accepts one string input
@@ -105,12 +126,14 @@ MAIN_SYSTEM_PROMPT = """You are an assistant that routes queries to specialized 
 Always select the most appropriate tool based on the user's query."""
 
 # ADDED: model=model (docs example omits it, same reason as above).
-# callback_handler=None (from docs) suppresses streaming the orchestrator's
-# own thinking to stdout - we print the final result ourselves below.
+# callback_handler=show_tool_calls (docs use None, which prints nothing)
+# replaces the default handler that streams the orchestrator's text to
+# stdout. It prints one line per tool call so the class can watch the
+# routing decision; we print the final result ourselves below.
 orchestrator = Agent(
     model=model,
     system_prompt=MAIN_SYSTEM_PROMPT,
-    callback_handler=None,
+    callback_handler=show_tool_calls,
     tools=[research_tool, product_tool, travel_tool],
 )
 
@@ -121,8 +144,8 @@ orchestrator = Agent(
 if __name__ == "__main__":
     # This query intentionally spans two domains (travel + product) so
     # you can show the class the orchestrator calling multiple tools in
-    # one turn and combining their answers - see the DEBUG log output for
-    # each tool invocation as it happens.
+    # one turn and combining their answers - the "-> Orchestrator is
+    # calling tool" lines show each tool invocation as it happens.
     customer_query = "I'm looking for hiking boots for a trip to Patagonia next month"
     result = orchestrator(customer_query)
     print(f"\n{result}")

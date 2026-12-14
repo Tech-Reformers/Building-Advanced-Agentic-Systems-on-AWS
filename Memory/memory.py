@@ -8,113 +8,83 @@ RUN:
     cd Projects/Building-Advanced-Agentic-Systems-on-AWS/Memory
     uv run python memory.py
 
-One process, one terminal. For the "it remembers across restarts" payoff,
-run it TWICE (two separate commands, not two calls in one run) and ask
-about the preference the second time.
+Two parts, with a pause between them:
+  Part 1: ADD memory   - an agent is told two preferences and saves them
+  Part 2: CALL memory  - a brand new agent, with an EMPTY conversation,
+                         is asked about them and answers from memory
 
-TO SEE THE ACTUAL SAVED MEMORY: this demo never prints the memory file
-itself - the agent only confirms verbally that it remembered. To show the
-class the real file on disk, open another terminal and run:
-    cat ~/.strands/memory/notes.json
-(full path: ~/.strands/memory/notes.json - `~` is your home folder)
-
-Pattern: by default a Strands agent starts every conversation from zero -
-no memory of past sessions. A MemoryManager gives an agent long-term
-memory that persists ACROSS RESTARTS, backed by a "store" (here, the
-zero-setup TestMemoryStore, which just writes to a local JSON file).
-
-The manager handles three jobs once a store is attached:
-  - Recall:    the agent can search stored memories on demand via a tool
-  - Injection: relevant memories get folded into the prompt automatically,
-               before the model even runs - no tool call needed
-  - Extraction: turning conversation messages into memories (opt-in, not
-               used in this demo - see the docs for BedrockKnowledgeBaseStore)
-
-Recall and injection are ON by default once you attach a store. Writing
-(the agent saving new memories itself) is opt-in via add_tool_config.
+Pattern: a Strands agent normally starts every conversation from zero. A
+MemoryManager attaches a "store" (here TestMemoryStore, a local JSON file)
+so memories outlive the conversation. Once a store is attached, the agent
+can search it with a tool, and relevant memories are also injected into
+the prompt automatically. Letting the agent SAVE memories is opt-in via
+add_tool_config=True.
 """
 
+import json
 import logging
+from pathlib import Path
+
 from strands import Agent
-from strands.models import BedrockModel
 from strands.memory import MemoryManager
+from strands.models import BedrockModel
 from strands.vended_memory_stores.test_memory_store import TestMemoryStore
 
-# ADDED: BedrockModel import + pinned model. Without an explicit model,
-# Agent() falls back to the SDK's built-in default model, which AWS has
-# flagged "Legacy" and now rejects with ResourceNotFoundException. Same
-# fix applied in workflow.py, graph.py, swarm.py, and tools.py.
-# Verify active models for your account/region with:
-#   aws bedrock list-inference-profiles --region us-east-1
-model = BedrockModel(
-    model_id="us.anthropic.claude-sonnet-5",
-    region_name="us-east-1",
-)
+# Pinned model, same reason as every other demo here: Agent()'s built-in
+# default model is flagged "Legacy" by AWS.
+model = BedrockModel(model_id="us.anthropic.claude-sonnet-5", region_name="us-east-1")
 
-# Enable debug logs so students can see the manager searching memory and
-# injecting results into the prompt, same convention used in the other
-# demo files in this project.
-logging.getLogger("strands").setLevel(logging.DEBUG)
-logging.basicConfig(
-    format="%(levelname)s | %(name)s | %(message)s",
-    handlers=[logging.StreamHandler()]
-)
+# Only warnings and errors from the SDK, so the console stays readable.
+# Change WARNING to DEBUG to see the SDK internals.
+logging.getLogger("strands").setLevel(logging.WARNING)
+logging.basicConfig(format="%(levelname)s | %(name)s | %(message)s")
 
-# TestMemoryStore needs no cloud account and persists to disk by default -
-# this is the "zero-setup" store from the docs, good for a demo since
-# there's no Bedrock Knowledge Base to provision.
-# ADDED: persist=True is actually the default, made explicit here so it's
-# obvious in the demo that this file writes to disk and will remember
-# things the NEXT time you run it, not just within one run.
-# Default location: ~/.strands/memory/notes.json
-store = TestMemoryStore(name="notes", persist=True)
+# The memory lives in a JSON file next to this script (git-ignored).
+MEMORY_FILE = Path(__file__).parent / "demo_memory.json"
+store = TestMemoryStore(name="notes", persist=True, path=str(MEMORY_FILE))
 
-# ADDED: model=model (docs example omits it, same reason as above).
-# add_tool_config=True is opt-in per the docs - without it, the agent can
-# only ever READ memories (recall + injection), never save new ones. We
-# turn it on here so this demo shows the full read+write picture in one
-# file: the agent can decide for itself when something is worth
-# remembering, by calling the add_memory tool.
-# ADDED: callback_handler=None. Without it, the Agent's default handler
-# streams its response to stdout live as it generates - then our own
-# print(result) below prints the same finished text again, so you'd see
-# every answer twice. Setting it to None means our print() calls are the
-# only thing writing output, same convention used in workflow.py/tools.py.
-agent = Agent(
-    model=model,
-    system_prompt=(
-        "You are a helpful assistant with long-term memory. "
-        "When the user tells you a preference or fact worth remembering "
-        "for future conversations, use the add_memory tool to save it."
-    ),
-    memory_manager=MemoryManager(
-        stores=[store],
-        add_tool_config=True,
-    ),
-    callback_handler=None,
-)
 
-# ADDED: entry point. The docs page shows isolated snippets (create a
-# store, attach a manager, configure tools) meant to be dropped into a
-# larger project - this assembles them into one runnable script.
-if __name__ == "__main__":
-    print("Memory demo - notes persist to ~/.strands/memory/notes.json")
-    print("Run this script once to teach it something, then run it AGAIN")
-    print("(a fresh process) and ask about it - it will still remember.\n")
-
-    # This single call demonstrates both write and read in one turn:
-    # the agent should recognize the stated preference, call add_memory
-    # to save it, and confirm back to you that it remembered.
-    result = agent(
-        "Please remember that I prefer window seats when flying, "
-        "and that my favorite programming language is Python."
+def new_agent() -> Agent:
+    # add_tool_config=True lets the agent SAVE memories with an add_memory
+    # tool. Without it the agent could only read them.
+    # callback_handler=None stops the SDK streaming the answer to the
+    # console, because we print it ourselves.
+    return Agent(
+        model=model,
+        system_prompt=(
+            "You are a helpful assistant with long-term memory. When the user "
+            "tells you a preference or fact worth remembering, save it with "
+            "the add_memory tool. Keep answers to one sentence."
+        ),
+        memory_manager=MemoryManager(stores=[store], add_tool_config=True),
+        callback_handler=None,
     )
-    print(f"\n{result}")
 
-    print("\n--- Now asking a follow-up in the SAME run ---")
-    # Within the same run, this demonstrates injection: the manager
-    # searches memory before this call and folds matching entries into
-    # the prompt automatically - no add_memory or search tool call
-    # required for the agent to "remember" what was just said.
-    result2 = agent("What kind of seat do I prefer when flying?")
-    print(f"\n{result2}")
+
+if __name__ == "__main__":
+    MEMORY_FILE.unlink(missing_ok=True)  # always start with empty memory
+
+    print("PART 1: ADD memory\n")
+    agent_one = new_agent()
+    question = "Remember that I prefer window seats when flying, and my favorite programming language is Python."
+    print(f"You:   {question}")
+    print(f"Agent: {agent_one(question)}")
+
+    # Read the file the agent just wrote, to prove it is really saved.
+    print(f"\nSaved in {MEMORY_FILE.name}:")
+    for entry in json.loads(MEMORY_FILE.read_text()):
+        print(f"  - {entry['content']}")
+
+    input("\n>>> Press Enter for Part 2 (call memory)...\n")
+
+    print("PART 2: CALL memory\n")
+    # A NEW agent: empty conversation, it was never told anything. The only
+    # thing it shares with the first agent is the memory store.
+    agent_two = new_agent()
+    # NOTE: TestMemoryStore finds memories by SHARED WORDS (no meaning-based
+    # search), so this question reuses the words "seats", "flying" and
+    # "programming language" from what was saved. A real store such as a
+    # Bedrock Knowledge Base matches by meaning, so any phrasing would work.
+    question = "What seats do I prefer when flying, and what is my favorite programming language?"
+    print(f"You:   {question}")
+    print(f"Agent: {agent_two(question)}")

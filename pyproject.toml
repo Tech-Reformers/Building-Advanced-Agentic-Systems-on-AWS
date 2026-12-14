@@ -20,10 +20,14 @@ requires-python = ">=3.10"
 dependencies = [
     # [a2a] adds the a2a-sdk + uvicorn extras that A2A/a2a_server.py,
     # A2A/a2a_client.py, and A2A/number_guessing_game/ need.
-    "strands-agents[a2a]==1.32.0",
-    # Provides the prebuilt `calculator` and `current_time` tools used by
-    # Cache/cache.py and A2A/a2a_server.py.
-    "strands-agents-tools==0.2.23",
+    "strands-agents[a2a]==1.69.0",
+    # Provides the prebuilt `calculator` tool used by A2A/a2a_server.py.
+    # Pinned to 0.8.12 because 0.9.0 removed `calculator`.
+    "strands-agents-tools==0.8.12",
+    # Lets VS Code / Kiro / Jupyter run the .ipynb notebooks (for example
+    # Memory/memory_and_conversation.ipynb) with this project's environment.
+    # (ipykernel 7.x needs Python 3.11+, so the marker keeps 3.10 working.)
+    "ipykernel==7.4.0; python_version >= '3.11'",
 ]
 
 [tool.uv]
